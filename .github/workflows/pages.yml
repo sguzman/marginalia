@@ -84,6 +84,23 @@ jobs:
           echo 'Derived research files:'
           find content/research -maxdepth 4 -type f -print | sort || true
 
+      - name: Preview complex plane article without publication
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          p = Path(".canonical/ai-research-reports/data/md/complex-plane-culture/article.yaml")
+          m = yaml.safe_load(p.read_text())
+          assert m["status"] == "review" and m["draft"] is True
+          assert m["editorial"]["duplicate_review"]["status"] == "reviewed"
+          m.update(status="ready", draft=False)
+          p.write_text(yaml.safe_dump(m, allow_unicode=True, sort_keys=False))
+          PY
+          python scripts/research_publish.py --source .canonical/ai-research-reports --slug complex-plane-culture --write
+
       - name: Setup Hugo
         uses: peaceiris/actions-hugo@v3.3.0
         with:
@@ -99,6 +116,35 @@ jobs:
           set -euo pipefail
           hugo --minify
           printf '%s\n' "$EXPECTED_REVISION" > public/research-source-revision.txt
+
+      - name: Validate preview HTML
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          python - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          class Audit(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.tables = 0
+                  self.links = []
+              def handle_starttag(self, tag, attrs):
+                  if tag == "table":
+                      self.tables += 1
+                  if tag == "a":
+                      self.links.append(dict(attrs).get("href", ""))
+          p = Path("public/research/complex-plane-culture/index.html")
+          html = p.read_text()
+          a = Audit()
+          a.feed(html)
+          for heading in ("Imagining the Imaginary", "Geometric representation", "Quantum mechanics", "Computation and visual culture", "References"):
+              assert heading in html, heading
+          assert a.tables >= 1
+          for fragment in ("s41586-021-04160-4", "128.040402", "128.040403", "4k13-sdjh", "1902.10197"):
+              assert any(fragment in link for link in a.links), fragment
+          print("Preview:", p, "bytes:", p.stat().st_size, "tables:", a.tables)
+          PY
 
       - name: Deploy to GitHub Pages (gh-pages branch)
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
