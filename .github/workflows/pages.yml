@@ -69,6 +69,21 @@ jobs:
       - name: Install publication dependency
         run: python -m pip install PyYAML
 
+      - name: Enable reviewed article in ephemeral preview only
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          p = Path(".canonical/ai-research-reports/data/md/report-elite-discourse-and-structural-critique/article.yaml")
+          m = yaml.safe_load(p.read_text())
+          assert m["status"] == "review" and m["draft"] is True
+          assert m["editorial"]["duplicate_review"]["status"] == "reviewed"
+          m.update(status="ready", draft=False)
+          p.write_text(yaml.safe_dump(m, allow_unicode=True, sort_keys=False))
+          PY
+
       - name: Materialize approved research content
         shell: bash
         run: |
@@ -99,6 +114,38 @@ jobs:
           set -euo pipefail
           hugo --minify
           printf '%s\n' "$EXPECTED_REVISION" > public/research-source-revision.txt
+
+      - name: Validate elite discourse preview
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          class Audit(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.tables = 0
+                  self.links = []
+              def handle_starttag(self, tag, attrs):
+                  if tag == "table":
+                      self.tables += 1
+                  if tag == "a":
+                      self.links.append(dict(attrs).get("href") or "")
+          p = Path("public/research/report-elite-discourse-and-structural-critique/index.html")
+          html = p.read_text()
+          a = Audit()
+          a.feed(html)
+          for phrase in ("Elite Discourse and Structural Critique", "Research question and evidentiary status", "Proposed research design", "No such study is represented as completed here", "Related research"):
+              assert phrase in html, phrase
+          assert a.tables >= 1
+          for host in ("presidency.ucsb.edu", "tabletmag.com", "theguardian.com", "insidehighered.com", "insidephilanthropy.com"):
+              assert any(host in link for link in a.links), host
+          assert "970" not in html or "970 outward" not in html
+          assert Path("public/research/complex-plane-culture/index.html").is_file()
+          assert Path("public/research/type-theory-history/index.html").is_file()
+          print("Preview:", p, "bytes:", p.stat().st_size, "tables:", a.tables)
+          PY
 
       - name: Deploy to GitHub Pages (gh-pages branch)
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
