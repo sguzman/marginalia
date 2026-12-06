@@ -9,12 +9,15 @@ on:
       - '.github/workflows/pages.yml'
       - 'scripts/research_publish.py'
       - 'scripts/README.md'
+      - 'research-source.txt'
       - 'layouts/**'
       - 'hugo.toml'
       - '.gitignore'
   workflow_dispatch:
-  schedule:
-    - cron: '17 * * * *'
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -31,13 +34,32 @@ jobs:
           submodules: true
           fetch-depth: 0
 
+      - name: Read approved canonical revision
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision="$(cat research-source.txt)"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid canonical revision"; exit 1; }
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
       - name: Checkout canonical research corpus
         uses: actions/checkout@v4
         with:
           repository: sguzman/ai-research-reports
-          ref: main
+          ref: ${{ steps.source.outputs.revision }}
           path: .canonical/ai-research-reports
           persist-credentials: false
+
+      - name: Verify canonical checkout
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ steps.source.outputs.revision }}
+        run: |
+          set -euo pipefail
+          actual="$(git -C .canonical/ai-research-reports rev-parse HEAD)"
+          [[ "$actual" == "$EXPECTED_REVISION" ]]
+          echo "Canonical research revision: $actual"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -70,10 +92,16 @@ jobs:
           extended: true
 
       - name: Build Site
-        run: hugo --minify
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ steps.source.outputs.revision }}
+        run: |
+          set -euo pipefail
+          hugo --minify
+          printf '%s\n' "$EXPECTED_REVISION" > public/research-source-revision.txt
 
       - name: Deploy to GitHub Pages (gh-pages branch)
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
