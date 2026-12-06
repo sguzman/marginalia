@@ -63,9 +63,10 @@ jobs:
           find content/research -maxdepth 4 -type f -print | sort || true
 
       - name: Setup Hugo
-        uses: peaceiris/actions-hugo@v3
+        uses: peaceiris/actions-hugo@v3.3.0
         with:
-          hugo-version: "latest"
+          hugo-version: "0.171.0"
+          dart-sass-version: "1.108.2"
           extended: true
 
       - name: Build Site
